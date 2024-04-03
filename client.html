@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+   <head>
+      <meta charset="UTF-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <title>MRCS</title>
+      <link rel="stylesheet" type="text/css" href="styles.css">
+      <script src="/socket.io/socket.io.js"></script>
+
+      <script>
+      // pm2 start server.js --watch 
+      // Connect to server
+      var socketio = io.connect();
+      // Client information
+      var user_info = {'username':'Guest'};
+
+      // Message to client handler.
+      // Creates a div for the new messages and adds reaction functionality.
+      // Adds the message's div to the messages div.
+      socketio.on("message_to_client",function(data) {
+        // add zero space joiners for text wrapping reasons.
+         regex = new RegExp('.{1,15}', 'g');
+         data['message'] = data['message'].replace(regex, (match) => match + '​');
+
+        // create the message's box and add relevant information
+         mdiv = document.createElement('div');
+         message_number = data['message_id'];
+         mdiv.id = message_number;         
+         mdiv.textContent = data['message'];
+         mdiv.classList.add('message');
+        // When the message's box is clicked, show / hide the reaction menu.
+         mdiv.addEventListener("click", function(){
+          rcontainer = document.getElementById(this.id+'r');
+          rcontainer.style.display = (rcontainer.style.display == "none") ? "flex": "none";
+         });
+         
+        // Make an appropriate div for the reactions.
+         sText = document.createElement('sub');
+         sText.id = message_number + 's'
+         sText.textContent = "";
+         mdiv.appendChild(sText);
+         
+         
+        // a small container to hold the reaction divs. 
+        
+        // each reaction hides the container as a whole.
+        // each reaction apples its character to the small text.
+         rcontainer = document.createElement('div');
+         rcontainer.id = message_number + 'r'
+         rcontainer.style.display = "none";
+         mdiv.style.display = "flex";
+         mdiv.appendChild(rcontainer);
+
+        // A div for each reaction, for clickability reasons.
+         r1 = document.createElement('div');
+         r2 = document.createElement('div');
+         r3 = document.createElement('div');
+         r4 = document.createElement('div');
+         r5 = document.createElement('div');
+
+        // sensible id for each reaction
+         r1.id = rcontainer.id + '1';
+         r2.id = rcontainer.id + '2';
+         r3.id = rcontainer.id + '3';
+         r4.id = rcontainer.id + '4';
+         r5.id = rcontainer.id + '5';
+         
+        // the visible reaction
+         r1.textContent = "❤️";
+         r2.textContent = "👍🏽";
+         r3.textContent = "✅";
+         r4.textContent = "❌";
+         r5.textContent = "❕";
+
+        // Associated Boolean to keep track of client's reaction status
+         r1.setAttribute('data-isset', false);
+         r2.setAttribute('data-isset', false);
+         r3.setAttribute('data-isset', false);
+         r4.setAttribute('data-isset', false);
+         r5.setAttribute('data-isset', false);
+       // each reaction can be clicked.
+         r1.addEventListener('click', function (){onReact(this);});
+         r2.addEventListener('click', function (){onReact(this);});
+         r3.addEventListener('click', function (){onReact(this);});
+         r4.addEventListener('click', function (){onReact(this);});
+         r5.addEventListener('click', function (){onReact(this);});
+        
+        // add each reaction to the reaction container
+         rcontainer.appendChild(r1);
+         rcontainer.appendChild(r2);
+         rcontainer.appendChild(r3);
+         rcontainer.appendChild(r4);
+         rcontainer.appendChild(r5);
+
+       // add the message to the chatlog
+         document.getElementById("chatlog").appendChild(mdiv);
+      });
+      
+      // Update the reactions on the specified message on request
+      socketio.on("updateReactions", function(data){
+        reactAdder(data['message_id'], data['reactions']);
+      })
+      // Update the room listing on request.
+      socketio.on("update_room_listing", function(data){
+        populate_room_options(data['rooms']);
+      });
+      // On new connection, update the rooms and store the socketid
+      socketio.on('new_connection', function(data){
+        populate_room_options(data['rooms']);
+        user_info['socketid']=data['socketid'];
+      });
+      // Update the room listing on request. (Duplicate functionality.)
+      socketio.on('populate_rooms', function(data){
+        populate_room_options(data['rooms']);
+      });
+      // When a room join request is approved, update the relevant room data
+      // and show the room related functionality
+      socketio.on('join_room_acknowledgement', function(data){
+        // show the room title
+        document.getElementById('room_name').textContent=data['room']['name'];
+        // populate the users in the room
+        populate_users_in_room(data['room']['users']);
+
+        // If this client owns the room, populate and show the creator controls
+        if (user_info['socketid'] == data['room']['owner']) {
+          populate_kick_ban_options(data['room']['users']);
+          document.getElementById("creator_controls").style.display = "flex";}
+        // otherwise, ensure the creator controls are hidden.
+        else{ document.getElementById('creator_controls').style.display = "none";}
+        document.getElementById("room").style.display = "flex";
+      });
+      // Handles whether the username is approved or not. When approved, show functionality.
+      socketio.on("username_acknowledgement", function(data){
+        // provide feedback when username denied.
+        if (data['status'] != "approved"){
+            document.getElementById("user_info_feedback").textContent = "Username taken. Please try another, " + user_info['username'] + "."; return;}
+
+        // update the user information
+        user_info['username'] = data['username'];
+        // provide feedback.
+        document.getElementById("user_info_feedback").textContent = "Username approved. Welcome, "+user_info['username']+"!";
+        // show functionality
+        showFunctionality();
+
+      });
+      // show the users present in the room. 
+      socketio.on('users_present', function(data){
+        populate_users_in_room(data['users']);
+      });
+      // update the room password whenever the privacy status changes.
+      socketio.on('room_privacy_ack', function(data){
+        document.getElementById('set_password').value = data['password'];
+      });
+      // Handles room password approval. 2nd to Final step in the 
+      // room password join protocol.
+      socketio.on("password_approved", function(data){
+        // join room now standardly
+        socketio.emit("join_room", {
+          room_name:document.getElementById('room_name').textContent,
+                                    username:user_info['username']});
+        // Update the password box w/ feedback.
+        document.getElementById('password').value = "Approved";
+      });
+      // On password denial, show feedback.
+      socketio.on("password_denied", function(data){
+        document.getElementById('password').value = "Denied. Re-attempt.";
+      });
+      // hide the current room.
+      socketio.on('kicked', function(data){
+        document.getElementById("room").style.display = 'none';
+      });
+      // hide the current room on ban
+      socketio.on('banned', function(data){
+        document.getElementById("room").style.display = 'none';
+      });
+      // When users are typing, display an appropriate message.
+      socketio.on('users_typing', function(data){
+        // get the typing label
+        typing_label = document.getElementById('users_typing');
+        // toggle the display. Hide the label when no one is typing. Show it otherwise.
+        typing_label.style.display = (data['users'].length > 0) ? "block": "none";
+
+        // Show an appropriate typing indicator depending on how many people are typing.
+        if (data['users'].length > 2)
+          typing_label.textContent = "Multiple users are typing...";
+        else if (data['users'].length == 2)
+          typing_label.textContent = data['users'][0] + " and " + data['users'][1] + " are typing.";
+        else if (data['users'].length == 1)
+          typing_label.textContent = data['users'][0] + " is typing." ;
+      });
+
+      // Clears the chatlog on request.
+      socketio.on("clear_messages", function(data){
+        document.getElementById("chatlog").innerHTML="";
+      });
+
+      // Send a message out to the server.
+      function sendMessage(){
+        // get the message target from the html. This could be the room or a user.
+        selectBox = document.getElementById('message_target');        
+        target_name = selectBox.options[selectBox.selectedIndex].text;
+
+        // get the message content from the html.
+        var msg = document.getElementById("message_input").value;
+
+        // send the message to the server.
+        socketio.emit("message_to_server", {message:msg,
+                                            message_target: target_name});}
+
+
+      // When a message reaction is clicked in reaction menu, 
+      function onReact(obj){
+        //  Toggle the reaction set status.
+        obj.setAttribute('data-isset', !JSON.parse(obj.getAttribute('data-isset')));
+        // send the relevant information to the server:
+        socketio.emit("onReact", {
+          // the message id
+          mid: JSON.parse(obj.id.substring(0, obj.id.length - 2)), 
+          // what reaction was clicked
+          reaction: obj.textContent,
+          // whether the reaction is applied or removed.
+          status : JSON.parse(obj.getAttribute('data-isset'))
+        });
+      }
+      
+      // Add the reactions to a message with message_id = mid and given reactions.
+      // reactions: {emoji: count}
+      // mid: number like.
+      function reactAdder(mid, reactions){
+        msgS = document.getElementById(mid + 's');
+        msgS.textContent = "";
+        msgS.textContent += (reactions["❤️"]>0) ? " [❤️]:"+reactions["❤️"] : "";
+        msgS.textContent += (reactions["👍🏽"]>0) ? " [👍🏽]:"+reactions["👍🏽"] : "";
+        msgS.textContent += (reactions["✅"]>0) ? " [✅]:"+reactions["✅"] : "";
+        msgS.textContent += (reactions["❌"]>0) ? " [❌]:"+reactions["❌"] : "";
+        msgS.textContent += (reactions["❕"]>0) ? " [❕]:"+reactions["❕"] : "";
+      }
+      // Tell the server we are making a new room.
+      function newRoom(){
+        // ensure the server knows the username... which the server does already...
+        // whatever.
+        socketio.emit("new_room", {username: user_info['username']});}
+      
+      // Tell the server the room owner wants to kick the user.
+      function kickUser(){
+        // Get the selectionBox from the creator controls.
+        sB = document.getElementById("select_user");
+        // let the server know that we want to kick the user.
+        socketio.emit("kick", {kick_username: sB.options[sB.selectedIndex].text,
+                              room_name: document.getElementById('room_name').textContent});}
+      // Tell the server the room owner wants to ban the user.
+      function banUser(){
+        // Get the selectionBox from the creator controls.
+        sB = document.getElementById("select_user");
+        // let the server know that we want to ban the user.
+        socketio.emit("ban", {ban_username: sB.options[sB.selectedIndex].text,
+                              room_name: document.getElementById("room_name").textContent});}
+      
+      // Client request to join the room.
+      function joinRoom(){
+        // get the selected room.
+        selectBox = document.getElementById('room_options');
+        option = selectBox.options[selectBox.selectedIndex];
+
+        // If the room is private, 
+        if (option.getAttribute('data-privacy')=='true') {
+          // Join the room and provide a pssword
+          socketio.emit('join_room_password', {
+            room_name: option.text,
+            password: document.getElementById('password').value});
+          return;}
+        // otherwise, just join the room.
+        socketio.emit("join_room", {room_name:option.text,
+                                    username:user_info['username']});}
+
+      // Tells the server we want a username.
+      function proposeUsername(){
+        // tell the server we want a chosen username.
+        socketio.emit("propose_username", {username: document.getElementById("username_input").value});
+      }
+      // Update the room's privacy status according to the privacy checkbox.
+      function privacy(){
+        socket.emit('room_privacy', {room_name:document.getElementById('room_name').textContent,
+                                     privacy: document.getElementById('is_private').value});
+      }
+
+
+      // useful functions
+      function populate_room_options(options){
+        // get and reset room options.
+        var selectBox = document.getElementById("room_options");
+        while (selectBox.options.length > 0) {selectBox.remove(0);}
+        // loop through options and add each to the select box.
+        for (let i=0; i < options.length; i++){
+            option = options[i];
+            var optionElement = document.createElement("option");
+            optionElement.value = i;
+            optionElement.setAttribute('data-privacy', option['privacy']);
+            optionElement.text = option['name'];
+            selectBox.add(optionElement);
+            // make the join_room button clickable
+            document.getElementById("join_room").disabled= false;}
+        // If there is no room added right now, then add a null option.
+        if (selectBox.options.length==0){
+            var optionElement = document.createElement("option");
+            optionElement.value = 0;
+            optionElement.text="No Rooms Available";
+            selectBox.add(optionElement);
+            // make the join_room button unclickable.
+            document.getElementById("join_room").disabled= true;
+        }}
+    
+    function populate_users_in_room(options){
+        // get and reset user options.
+        var selectBox = document.getElementById("message_target");
+        while (selectBox.options.length > 0) {selectBox.remove(0);}
+        // Make a functional option. enables messaging the room. 
+        // Activaded by default.
+        optionElement = document.createElement("option");
+        optionElement.value = 0;
+        optionElement.text = "All Users";
+        optionElement.setAttribute('selected', 'true');
+        selectBox.add(optionElement);
+
+
+        // loop through options and add each to the select box.
+        for (let i=0; i < options.length;i++ ){
+            // option is a string of the username
+            option = options[i];
+            // don't add the client to this menu.
+            if (option == user_info['username']) continue;
+            var optionElement = document.createElement("option");
+            optionElement.value = i;
+            optionElement.text = option;
+            selectBox.add(optionElement);}
+    }
+    function populate_kick_ban_options(options){
+      // get and clear the creator_control select_user box.
+      var selectBox = document.getElementById("select_user");
+      while (selectBox.options.length > 0) {selectBox.remove(0);}
+
+      // add an instructional message. Not a real option.
+      optionElement = document.createElement("option");
+      optionElement.value = "";
+      optionElement.text = "Select user";
+      optionElement.setAttribute('disabled', 'true');
+      optionElement.setAttribute('selected', 'true');
+      selectBox.add(optionElement);
+      // loop through options and add each to the select box.
+      for (let i=0; i < options.length;i++ ){
+        // option is a string of the username
+          option = options[i];
+          if (option == user_info['username']) continue;
+          var optionElement = document.createElement("option");
+          optionElement.value = i;
+          optionElement.text = option;
+          selectBox.add(optionElement);}
+        }
+
+    function showFunctionality(){
+      // Show the main div.
+        document.getElementById("main").style.display = "flex";
+    }
+    function hideFunctionality(){
+      // Hide the main div.
+        document.getElementById("main").style.display = "none";
+    }
+    </script>
+   </head>
+   <body>
+    <!-- A div for the username handlers-->
+    <div id="user_info">
+        <label>Username: </label>
+        <input type="text" id="username_input">
+        <button id="confirm_username" onclick="proposeUsername()">Confirm</button>
+        <label id="user_info_feedback">Welcome, Guest!</label>
+    </div>
+    <!-- All the functionality goes in here-->
+    <div id="main">
+      <!-- Housing for the room selection pieces-->
+      <div id="room_select">
+          <select id="room_options" MULTIPLE SIZE = 6></select>
+          <button id="join_room" onclick="joinRoom()" >Join</button>
+          <button id="new_room" onclick="newRoom()" >New</button>
+          <input type="text" id="password" value="Room Password" disabled>
+      </div>
+      <!-- Housing for the room related pieces. -->
+      <div id="room">
+        <!-- column1 for flexbox purposes.-->
+        <div class="column1">
+          <!-- add a row for the room name.-->
+          <div id="room_name_div"><label id="room_name" ></label></div>
+          <!-- Add a row for the creator controls-->
+          <div id="creator_controls">
+            <div><input type="checkbox" id="is_private"><label>Private</label>
+            <input type="text" id="set_password" value="Set Password" disabled></div>
+            <div><label>Room name:</label><input type="text" id="set_room_name"></div>
+            <div>
+              <select id="select_user"></select>
+              <button id="kick_user">Kick</button>
+              <button id="ban_user">Ban</button>
+            </div>
+          </div>
+          <!-- Add a row for the non-creator controls.-->
+          <div id="member_controls">
+              <select id="message_target" MULTIPLE SIZE = 6 ></select>
+              <div>
+                <label id="users_typing" ></label>
+                <input type="text" id="message_input">
+              </div>
+          </div>
+        </div>
+        <!-- column2 for flexbox purposes, and only display the chatlog.-->
+        <div class="column2">
+          <div id="chatlog" ></div>
+        </div>
+      </div>
+    </div><script>
+      // Eventlisteners and timers go here
+  
+      // typing indicator functionality.
+      // variable for the last time a key was pressed or the timer went off.
+      var lastKeyDownTimeStamp = 0;
+      // var for the last we know about the user's typing status.
+      var is_typing = false;
+      // Start a 2s timer.
+      setInterval(function (){
+        // On tick, the timer gets the current time,
+        currentTimestamp = Date.now();
+        // gets the time difference since the last recorded time
+        delta = currentTimestamp - lastKeyDownTimeStamp; // milliseconds
+        // updates the typing status
+        is_typing_now = (delta < 100);
+        // when the typing status changes, tells the server. 
+        if (is_typing != is_typing_now) socketio.emit("typing", {status: is_typing_now});
+        // and updates the current typing status and the keypress/timer tick time.
+        is_typing = is_typing_now;
+        lastKeyDownTimeStamp = currentTimestamp;
+      }, 2000);
+  
+      // Continue the typing indicator functionality here.
+      document.getElementById('message_input').addEventListener('keydown', function(){
+        // When the user types in this box, update the last timestamp.
+        if (event.key != "Enter") {
+          // get the curren ttime
+          currentTimestamp = Date.now();
+          // get the time difference
+          delta = currentTimestamp - lastKeyDownTimeStamp; // milliseconds
+          // update the typing status
+          is_typing_now = (delta < 1000);
+          // tells the server when the typing status changes
+          if (is_typing != is_typing_now) socketio.emit("typing", {status: is_typing_now});
+          // updates the current typing status and the keypress/timer tick time.
+          is_typing = is_typing_now;
+          lastKeyDownTimeStamp = currentTimestamp;
+          return;}
+        // If the user pressed enter, send the message
+        sendMessage();
+        // and reset the message_input
+        document.getElementById('message_input').value = "";
+      });
+  
+      // handler for room name submission
+      document.getElementById("set_room_name").addEventListener('keydown', function(event){
+        if (event.key != "Enter") return;
+        // when enter is pressed
+        // tell the server that we are changing the room name.
+        socketio.emit("change_room_name", {
+          old_room_name: document.getElementById('room_name').textContent,
+          new_room_name: document.getElementById('set_room_name').value})
+      });
+  
+      // handler for the kick_user button
+      document.getElementById('kick_user').addEventListener('click', function(){
+        kickUser();});
+      // handler for the ban_user button
+      document.getElementById('ban_user').addEventListener('click', function(){
+        banUser();});
+      // handler for the room privacy creator control.
+      document.getElementById('is_private').addEventListener('change', function(){
+        // tell the server that the room privacy has changed.
+        socketio.emit('room_privacy', {room_name: document.getElementById('room_name').textContent, 
+                                        privacy: document.getElementById('is_private').checked});
+      });
+  
+      // handler for room option selection. Appropriately toggles the password box.
+      document.getElementById('room_options').addEventListener('change', function(){
+        // get the selection box
+        selectBox = document.getElementById('room_options');
+        option = selectBox.options[selectBox.selectedIndex];
+        // Enable/disable the password box depending on the room privacy.
+        if (!JSON.parse(option.getAttribute('data-privacy'))) document.getElementById('password').setAttribute('disabled', "true");
+        else document.getElementById('password').removeAttribute('disabled');
+      });
+  
+      // hide the room content by default.
+      document.getElementById("room").style.display = "none";
+      document.getElementById("creator_controls").style.display = "none";
+     </script>
+   </body>
+</html>
