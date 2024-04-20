@@ -5,3 +5,10 @@ Joseph Islam 499141 i-joseph
 Creative Portion:
     show typing users functionality. (5pts)
     message replies functionality. (5pts)
+
+
+---grading---
+
+Full marks, good job. 
+
+Excellent css and innovative design. 
